@@ -34,6 +34,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var currentUrl = ""
     private var currentText = ""
     private var dark = false
+    private var articleBold = false
     private var speechRate = 1.0f
     private var speechChunks: List<String> = emptyList()
     private var speechChunkIndex = 0
@@ -86,6 +87,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         articleView = TextView(this).apply {
             text = "Открой сайт и нажми «Режим чтения», чтобы читать или слушать текст."
             textSize = (14 + prefs.getInt("font", 8).coerceIn(0, 28)).toFloat()
+            articleBold = prefs.getBoolean("bold", false)
+            setTypeface(null, if (articleBold) Typeface.BOLD else Typeface.NORMAL)
             setTextColor(Color.rgb(35, 35, 35))
             setPadding(dp(12), dp(8), dp(12), dp(24))
             setTextIsSelectable(true)
@@ -198,10 +201,29 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         drawerContent.addView(fontSeek, matchWrap())
         fontSeek.setOnSeekBarChangeListener(simpleSeek { articleView.textSize = (14 + it).toFloat() })
 
+        val fontStyleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fontStyleRow.addView(label("Начертание текста"), LinearLayout.LayoutParams(0, dp(42), 1f))
+        val boldButton = button(if (articleBold) "Жирный: ВКЛ" else "Жирный: ВЫКЛ") {
+            articleBold = !articleBold
+            articleView.setTypeface(null, if (articleBold) Typeface.BOLD else Typeface.NORMAL)
+            prefs.edit().putBoolean("bold", articleBold).apply()
+            boldButtonTextRefresh()
+        }
+        fontStyleRow.addView(boldButton, LinearLayout.LayoutParams(-2, dp(42)))
+        drawerContent.addView(fontStyleRow, matchWrap())
+
         drawerContent.addView(label("Расстояние между строками"), matchWrap())
-        val spacingSeek = SeekBar(this).apply { max = 20; progress = prefs.getInt("spacing", 6).coerceIn(0, 20) }
+        val spacingSeek = SeekBar(this).apply { max = 20; progress = prefs.getInt("spacing_compact", 10).coerceIn(0, 20) }
         drawerContent.addView(spacingSeek, matchWrap())
-        spacingSeek.setOnSeekBarChangeListener(simpleSeek { articleView.setLineSpacing(it * 0.8f, 1.0f) })
+        spacingSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                articleView.setLineSpacing(0f, 0.75f + progress * 0.025f)
+                prefs.edit().putInt("spacing_compact", progress).apply()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        articleView.setLineSpacing(0f, 0.75f + spacingSeek.progress * 0.025f)
 
         drawerContent.addView(label("Скорость речи"), matchWrap())
         val rateSeek = SeekBar(this).apply { max = 30; progress = prefs.getInt("speech_rate", 10).coerceIn(0, 30) }
@@ -229,11 +251,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         drawerContent.addView(statusView, matchWrap())
         drawer.addView(button("Закрыть меню") { closeDrawer() }, matchWrap())
-        frame.addView(drawer, FrameLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.78f).toInt(), Gravity.TOP))
+        val drawerParams = FrameLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.78f).toInt(), Gravity.TOP)
+        drawerParams.topMargin = dp(72)
+        frame.addView(drawer, drawerParams)
         drawer.bringToFront()
         drawer.tag = "readbook_drawer"
         addressBar.tag = "readbook_address"
         setContentView(frame)
+    }
+
+    private fun boldButtonTextRefresh() {
+        val drawer = findViewById<View>(android.R.id.content).findViewWithTag<View>("readbook_drawer")
+        // Button label is refreshed when the menu is rebuilt on next open.
     }
 
     private fun toggleDrawer() {
