@@ -5,3 +5,5 @@ Android-приложение для чтения веб-страниц как э
 Сборка APK запускается автоматически через GitHub Actions при обновлении main.
 
 Kotlin compile fixes applied.
+
+Speech and in-app navigation improvements.
