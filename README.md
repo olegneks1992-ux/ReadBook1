@@ -17,3 +17,5 @@ Embedded browser mode preserves the website's own chapter navigation; reader mod
 Collapsible address bar and slide-down menu with reader controls.
 
 Conservative cosmetic ad hiding in embedded browser pages.
+
+Background reading uses a foreground service and partial wake lock while TTS is active.
