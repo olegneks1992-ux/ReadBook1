@@ -110,6 +110,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         currentUrl = url
                         urlInput.setText(url)
                     }
+                    cleanPageAds()
                     extractPage()
                 }
             }
@@ -273,6 +274,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         statusView.text = "Загружаю страницу…"
         showWebPage()
         webView.loadUrl(url)
+    }
+
+    // Cosmetic cleanup only: hide likely ad widgets without deleting page navigation or article content.
+    private fun cleanPageAds() {
+        val js = """
+            (function() {
+              if (window.__readbookAdCleanupInstalled) return;
+              window.__readbookAdCleanupInstalled = true;
+              const selectors = [
+                'iframe[src*="doubleclick"]','iframe[src*="googlesyndication"]',
+                'iframe[src*="adservice"]','[id^="google_ads"]',
+                '[class*="advertisement"]','[id*="advertisement"]',
+                '[class*="ad-banner"]','[id*="ad-banner"]',
+                '[class*="adsbygoogle"]','ins.adsbygoogle',
+                '[aria-label*="advertisement" i]','[aria-label*="реклам" i]'
+              ];
+              function hideAds() {
+                document.querySelectorAll(selectors.join(',')).forEach(el => {
+                  if (el.closest('article, main, [role="main"]')) return;
+                  el.style.setProperty('display', 'none', 'important');
+                });
+              }
+              hideAds();
+              const observer = new MutationObserver(() => hideAds());
+              observer.observe(document.documentElement, {childList:true, subtree:true});
+              setTimeout(() => observer.disconnect(), 30000);
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
     }
 
     private fun extractPage() {
