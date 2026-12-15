@@ -6,3 +6,6 @@ Android-приложение для чтения веб-страниц как э
 
 
 Сборка APK настроена; workflow запускается при каждом обновлении ветки main.
+
+
+Workflow updated to install SDK packages directly using sdkmanager.
