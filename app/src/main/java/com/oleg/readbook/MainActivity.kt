@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
 import android.webkit.WebView
@@ -29,6 +30,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var currentText = ""
     private var dark = false
     private var speechRate = 1.0f
+    private var speechChunks: List<String> = emptyList()
+    private var speechChunkIndex = 0
+    private var speechPaused = false
     private val prefs by lazy { getSharedPreferences("readbook", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,7 +81,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setSelectAllOnFocus(true)
         }
         root.addView(urlInput, LinearLayout.LayoutParams(-1, dp(52)))
-        root.addView(button("Загрузить страницу") { loadArticle(urlInput.text.toString().trim()) }, matchWrap())
+        val navigation = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        navigation.addView(button("Открыть") { loadArticle(urlInput.text.toString().trim()) }, LinearLayout.LayoutParams(0, dp(44), 1.3f))
+        navigation.addView(button("Назад") { if (webView.canGoBack()) webView.goBack() else statusView.text = "Нет предыдущей страницы." }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        navigation.addView(button("Вперёд") { if (webView.canGoForward()) webView.goForward() else statusView.text = "Нет следующей страницы." }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        navigation.addView(button("Обновить") { if (currentUrl.isNotBlank()) webView.reload() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        root.addView(navigation)
+        urlInput.setOnEditorActionListener { _, _, _ -> loadArticle(urlInput.text.toString().trim()); true }
         statusView = TextView(this).apply {
             text = "Вставь ссылку или отправь её сюда из браузера."
             textSize = 12f
@@ -87,7 +97,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(statusView)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(button("▶ Читать") { speak() }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        actions.addView(button("Пауза") { if (tts.isSpeaking) tts.stop() }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        actions.addView(button("Пауза") { pauseSpeech() }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        actions.addView(button("Дальше") { resumeSpeech() }, LinearLayout.LayoutParams(0, dp(46), 1f))
         actions.addView(button("Сохранить") { saveArticle() }, LinearLayout.LayoutParams(0, dp(46), 1f))
         root.addView(actions)
         val settings = TextView(this).apply {
@@ -196,8 +207,55 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun speak() {
         if (!ttsReady) { statusView.text = "Система озвучивания ещё запускается."; return }
         if (currentText.isBlank()) { statusView.text = "Сначала загрузи статью."; return }
+        tts.stop()
         tts.setSpeechRate(speechRate)
-        tts.speak(currentText, TextToSpeech.QUEUE_FLUSH, null, "readbook_article")
+        speechChunks = splitForSpeech(currentText)
+        speechChunkIndex = 0
+        speechPaused = false
+        speakNextChunk()
+    }
+
+    private fun splitForSpeech(text: String): List<String> {
+        val chunks = mutableListOf<String>()
+        var remaining = text.trim()
+        while (remaining.isNotEmpty()) {
+            if (remaining.length <= 3500) {
+                chunks.add(remaining)
+                break
+            }
+            var cut = remaining.lastIndexOf(' ', 3500).takeIf { it > 1000 } ?: 3500
+            val sentenceCut = remaining.lastIndexOf('.', cut)
+            if (sentenceCut > 1000) cut = sentenceCut + 1
+            chunks.add(remaining.substring(0, cut).trim())
+            remaining = remaining.substring(cut).trim()
+        }
+        return chunks
+    }
+
+    private fun speakNextChunk() {
+        if (!ttsReady || speechPaused || speechChunkIndex >= speechChunks.size) {
+            if (speechChunkIndex >= speechChunks.size) statusView.text = "Чтение завершено."
+            return
+        }
+        val id = "readbook_chunk_$speechChunkIndex"
+        tts.speak(speechChunks[speechChunkIndex], TextToSpeech.QUEUE_FLUSH, null, id)
+    }
+
+    private fun pauseSpeech() {
+        if (tts.isSpeaking) {
+            speechPaused = true
+            tts.stop()
+            statusView.text = "Чтение остановлено. Нажми «Дальше», чтобы продолжить."
+        }
+    }
+
+    private fun resumeSpeech() {
+        if (speechChunks.isNotEmpty() && speechChunkIndex < speechChunks.size) {
+            speechPaused = false
+            speakNextChunk()
+        } else {
+            speak()
+        }
     }
 
     private fun saveArticle() {
@@ -254,9 +312,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val result = tts.setLanguage(Locale.getDefault())
+            var result = tts.setLanguage(Locale("ru", "RU"))
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                result = tts.setLanguage(Locale.getDefault())
+            }
             ttsReady = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
-            if (!ttsReady) statusView.text = "Язык озвучивания не установлен в Android."
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    runOnUiThread {
+                        if (utteranceId?.startsWith("readbook_chunk_") == true && !speechPaused) {
+                            speechChunkIndex++
+                            speakNextChunk()
+                        }
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    runOnUiThread { statusView.text = "Ошибка озвучивания. Проверь движок синтеза речи Android." }
+                }
+            })
+            if (!ttsReady) statusView.text = "Не найден русский голос. Установи голосовые данные в настройках Android."
+            else statusView.text = "Озвучивание готово."
         }
     }
 
