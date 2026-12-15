@@ -3,3 +3,5 @@
 Android-приложение для чтения веб-страниц как электронной книги.
 
 Сборка APK запускается автоматически через GitHub Actions при обновлении main.
+
+Kotlin compile fixes applied.
