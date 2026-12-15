@@ -93,6 +93,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         navigation.addView(button("Вперёд") { if (webView.canGoForward()) webView.goForward() else statusView.text = "Нет следующей страницы." }, LinearLayout.LayoutParams(0, dp(44), 1f))
         navigation.addView(button("Обновить") { if (currentUrl.isNotBlank()) webView.reload() }, LinearLayout.LayoutParams(0, dp(44), 1f))
         root.addView(navigation)
+        root.addView(label("Голос озвучивания"))
+        voiceSpinner = Spinner(this)
+        root.addView(voiceSpinner, LinearLayout.LayoutParams(-1, dp(48)))
+        val chapterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chapterRow.addView(button("« Предыдущая глава") { if (webView.canGoBack()) webView.goBack() else statusView.text = "Нет предыдущей главы в истории." }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        chapterRow.addView(button("Следующая глава »") { if (webView.canGoForward()) webView.goForward() else statusView.text = "Нет следующей главы в истории." }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        root.addView(chapterRow)
         urlInput.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) { loadArticle(urlInput.text.toString().trim()); true } else false
         }
@@ -137,9 +144,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         extra.addView(button("− Скорость") { speechRate = (speechRate - 0.1f).coerceAtLeast(0.5f); statusView.text = "Скорость речи: %.1fx".format(speechRate) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         extra.addView(button("+ Скорость") { speechRate = (speechRate + 0.1f).coerceAtMost(2.0f); statusView.text = "Скорость речи: %.1fx".format(speechRate) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         root.addView(extra)
-        root.addView(label("Голос озвучивания"))
-        voiceSpinner = Spinner(this)
-        root.addView(voiceSpinner, LinearLayout.LayoutParams(-1, dp(48)))
         val rateRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         rateRow.addView(label("Скорость речи"), LinearLayout.LayoutParams(dp(125), -2))
         val rateSeek = SeekBar(this).apply { max = 30; progress = prefs.getInt("speech_rate", 10).coerceIn(0, 30) }
