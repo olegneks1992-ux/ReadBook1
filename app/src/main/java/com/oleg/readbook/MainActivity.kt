@@ -3,6 +3,7 @@ package com.oleg.readbook
 import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
+import android.os.Build
 import android.graphics.Color
 import android.graphics.Typeface
 import android.speech.tts.TextToSpeech
@@ -354,6 +355,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!ttsReady) { statusView.text = "Система озвучивания ещё запускается."; return }
         if (currentText.isBlank()) { statusView.text = "Сначала загрузи статью."; return }
         tts.stop()
+        startReadingService()
         tts.setSpeechRate(speechRate)
         speechChunks = splitForSpeech(prepareTextForSpeech(currentText))
         speechChunkIndex = 0
@@ -390,17 +392,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun speakNextChunk() {
         if (!ttsReady || speechPaused || speechChunkIndex >= speechChunks.size) {
-            if (speechChunkIndex >= speechChunks.size) statusView.text = "Чтение завершено."
+            if (speechChunkIndex >= speechChunks.size) { statusView.text = "Чтение завершено."; stopReadingService() }
             return
         }
         val id = "readbook_chunk_$speechChunkIndex"
         tts.speak(speechChunks[speechChunkIndex], TextToSpeech.QUEUE_FLUSH, null, id)
     }
 
+    private fun startReadingService() {
+        val intent = Intent(this, ReadingService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+    }
+
+    private fun stopReadingService() {
+        stopService(Intent(this, ReadingService::class.java))
+    }
+
     private fun pauseSpeech() {
         if (tts.isSpeaking) {
             speechPaused = true
             tts.stop()
+            stopReadingService()
             statusView.text = "Чтение остановлено. Нажми «Дальше», чтобы продолжить."
         }
     }
@@ -496,6 +508,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         if (::tts.isInitialized) { tts.stop(); tts.shutdown() }
+        stopReadingService()
         if (::webView.isInitialized) webView.destroy()
         super.onDestroy()
     }
