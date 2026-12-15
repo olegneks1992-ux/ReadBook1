@@ -26,6 +26,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var articleView: TextView
     private lateinit var statusView: TextView
     private lateinit var webView: WebView
+    private lateinit var articleScroll: ScrollView
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
     private var currentTitle = ""
@@ -96,10 +97,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(label("Голос озвучивания"))
         voiceSpinner = Spinner(this)
         root.addView(voiceSpinner, LinearLayout.LayoutParams(-1, dp(48)))
-        val chapterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        chapterRow.addView(button("« Предыдущая глава") { if (webView.canGoBack()) webView.goBack() else statusView.text = "Нет предыдущей главы в истории." }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        chapterRow.addView(button("Следующая глава »") { if (webView.canGoForward()) webView.goForward() else statusView.text = "Нет следующей главы в истории." }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        root.addView(chapterRow)
         urlInput.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) { loadArticle(urlInput.text.toString().trim()); true } else false
         }
@@ -171,19 +168,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(2), dp(4), dp(2), dp(24))
             setTextIsSelectable(true)
         }
-        val scroll = ScrollView(this).apply { addView(articleView) }
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        articleScroll = ScrollView(this).apply { addView(articleView); visibility = View.GONE }
+        root.addView(articleScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(button("Моя библиотека") { showLibrary() }, matchWrap())
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        modeRow.addView(button("Страница сайта") { showWebPage() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        modeRow.addView(button("Режим чтения") { showReaderText() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        root.addView(modeRow)
         webView = WebView(this).apply {
-            this.settings.setJavaScriptEnabled(true)
-            this.settings.setDomStorageEnabled(true)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean { if (!url.isNullOrBlank()) { currentUrl = url; urlInput.setText(url) }; return false }
-                override fun onPageFinished(view: WebView?, url: String?) { if (!url.isNullOrBlank()) { currentUrl = url; urlInput.setText(url) }; extractPage() }
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    if (!url.isNullOrBlank()) { currentUrl = url; urlInput.setText(url) }
+                    return false
+                }
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (!url.isNullOrBlank()) { currentUrl = url; urlInput.setText(url) }
+                    extractPage()
+                }
             }
-            visibility = View.GONE
         }
-        root.addView(webView, LinearLayout.LayoutParams(1, 1))
+        root.addView(webView, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         fontSeek.progress = prefs.getInt("font", 8).coerceIn(0, 28)
         spacingSeek.progress = prefs.getInt("spacing", 6).coerceIn(0, 20)
@@ -198,20 +204,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         override fun onStopTrackingTouch(seekBar: SeekBar?) {}
     }
 
+    private fun showWebPage() {
+        webView.visibility = View.VISIBLE
+        articleScroll.visibility = View.GONE
+        statusView.text = "Режим страницы: нажимай стрелки глав прямо на сайте."
+    }
+
+    private fun showReaderText() {
+        webView.visibility = View.GONE
+        articleScroll.visibility = View.VISIBLE
+        statusView.text = "Режим чтения: текст подготовлен для озвучивания."
+    }
+
     private fun loadArticle(raw: String) {
         if (raw.isBlank()) { statusView.text = "Сначала вставь ссылку."; return }
         val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
         currentUrl = url
         currentText = ""
         statusView.text = "Загружаю страницу…"
+        showWebPage()
         webView.loadUrl(url)
     }
 
     private fun extractPage() {
         val js = """
             (function() {
-              const bad = 'script,style,noscript,svg,nav,header,footer,aside,form,button,iframe';
-              document.querySelectorAll(bad).forEach(e => e.remove());
               const main = document.querySelector('article, main, [role="main"]') || document.body;
               const title = document.title || location.hostname;
               const text = (main.innerText || document.body.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
@@ -346,6 +363,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             currentText = item.optString("text")
             titleView.text = currentTitle
             articleView.text = currentText
+            showReaderText()
             statusView.text = "Открыто из библиотеки. Доступно без интернета."
         }
     }
