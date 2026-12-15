@@ -8,6 +8,9 @@ import android.graphics.Typeface
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.text.InputType
 import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -33,6 +36,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speechChunks: List<String> = emptyList()
     private var speechChunkIndex = 0
     private var speechPaused = false
+    private var voiceSpinner: Spinner? = null
     private val prefs by lazy { getSharedPreferences("readbook", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +82,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             hint = "Вставь ссылку на статью или форум"
             textSize = 14f
             isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
             setSelectAllOnFocus(true)
         }
         root.addView(urlInput, LinearLayout.LayoutParams(-1, dp(52)))
@@ -87,7 +93,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         navigation.addView(button("Вперёд") { if (webView.canGoForward()) webView.goForward() else statusView.text = "Нет следующей страницы." }, LinearLayout.LayoutParams(0, dp(44), 1f))
         navigation.addView(button("Обновить") { if (currentUrl.isNotBlank()) webView.reload() }, LinearLayout.LayoutParams(0, dp(44), 1f))
         root.addView(navigation)
-        urlInput.setOnEditorActionListener { _, _, _ -> loadArticle(urlInput.text.toString().trim()); true }
+        urlInput.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) { loadArticle(urlInput.text.toString().trim()); true } else false
+        }
+        urlInput.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) { loadArticle(urlInput.text.toString().trim()); true } else false
+        }
         statusView = TextView(this).apply {
             text = "Вставь ссылку или отправь её сюда из браузера."
             textSize = 12f
@@ -126,6 +137,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         extra.addView(button("− Скорость") { speechRate = (speechRate - 0.1f).coerceAtLeast(0.5f); statusView.text = "Скорость речи: %.1fx".format(speechRate) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         extra.addView(button("+ Скорость") { speechRate = (speechRate + 0.1f).coerceAtMost(2.0f); statusView.text = "Скорость речи: %.1fx".format(speechRate) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         root.addView(extra)
+        root.addView(label("Голос озвучивания"))
+        voiceSpinner = Spinner(this)
+        root.addView(voiceSpinner, LinearLayout.LayoutParams(-1, dp(48)))
+        val rateRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        rateRow.addView(label("Скорость речи"), LinearLayout.LayoutParams(dp(125), -2))
+        val rateSeek = SeekBar(this).apply { max = 30; progress = prefs.getInt("speech_rate", 10).coerceIn(0, 30) }
+        rateRow.addView(rateSeek, LinearLayout.LayoutParams(0, dp(42), 1f))
+        root.addView(rateRow)
+        rateSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) { speechRate = 0.5f + progress * 0.05f; prefs.edit().putInt("speech_rate", progress).apply() }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        speechRate = 0.5f + rateSeek.progress * 0.05f
         titleView = TextView(this).apply {
             text = "Твоя библиотека и статьи"
             textSize = 21f
@@ -149,7 +174,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             this.settings.setJavaScriptEnabled(true)
             this.settings.setDomStorageEnabled(true)
             webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) { extractPage() }
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean { if (!url.isNullOrBlank()) { currentUrl = url; urlInput.setText(url) }; return false }
+                override fun onPageFinished(view: WebView?, url: String?) { if (!url.isNullOrBlank()) { currentUrl = url; urlInput.setText(url) }; extractPage() }
             }
             visibility = View.GONE
         }
@@ -202,6 +228,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 statusView.text = "Не получилось обработать страницу. Попробуй другую ссылку."
             }
         }
+    }
+
+    private fun loadAvailableVoices() {
+        val voices = tts.voices?.filter { it.locale.language == "ru" }?.sortedBy { it.name } ?: emptyList()
+        val spinner = voiceSpinner ?: return
+        val labels = mutableListOf("Голос по умолчанию")
+        labels.addAll(voices.map { it.name })
+        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+        val saved = prefs.getString("voice_name", "") ?: ""
+        val idx = voices.indexOfFirst { it.name == saved }
+        spinner.setSelection(if (idx >= 0) idx + 1 else 0)
+        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val voice = voices.getOrNull(position - 1)
+                if (position == 0) { tts.setLanguage(Locale("ru", "RU")); prefs.edit().remove("voice_name").apply() }
+                else if (voice != null && tts.setVoice(voice) == TextToSpeech.SUCCESS) { prefs.edit().putString("voice_name", voice.name).apply(); statusView.text = "Выбран голос: " + voice.name }
+            }
+        }
+        statusView.text = if (voices.isEmpty()) "Нет дополнительных русских голосов в движке Android. Установи их в настройках синтеза речи." else "Доступно русских голосов: " + voices.size + ". Количество зависит от Android."
     }
 
     private fun speak() {
@@ -333,7 +379,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             })
             if (!ttsReady) statusView.text = "Не найден русский голос. Установи голосовые данные в настройках Android."
-            else statusView.text = "Озвучивание готово."
+            else { statusView.text = "Озвучивание готово."; loadAvailableVoices() }
         }
     }
 
