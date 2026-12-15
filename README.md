@@ -7,3 +7,5 @@ Android-приложение для чтения веб-страниц как э
 Kotlin compile fixes applied.
 
 Speech and in-app navigation improvements.
+
+Voice selection, speech rate, and address-bar navigation update.
