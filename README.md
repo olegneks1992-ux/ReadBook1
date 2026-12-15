@@ -15,3 +15,5 @@ Male voice preference and improved speech punctuation controls.
 Embedded browser mode preserves the website's own chapter navigation; reader mode is separate.
 
 Collapsible address bar and slide-down menu with reader controls.
+
+Conservative cosmetic ad hiding in embedded browser pages.
