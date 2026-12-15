@@ -11,3 +11,5 @@ Speech and in-app navigation improvements.
 Voice selection, speech rate, and address-bar navigation update.
 
 Male voice preference and improved speech punctuation controls.
+
+Embedded browser mode preserves the website's own chapter navigation; reader mode is separate.
