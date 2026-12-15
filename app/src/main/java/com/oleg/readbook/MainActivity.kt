@@ -73,7 +73,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         urlInput = EditText(this).apply {
             hint = "Вставь ссылку на статью или форум"
             textSize = 14f
-            singleLine = true
+            isSingleLine = true
             setSelectAllOnFocus(true)
         }
         root.addView(urlInput, LinearLayout.LayoutParams(-1, dp(52)))
@@ -129,14 +129,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setTextColor(Color.rgb(35, 35, 35))
             setLineSpacing(spacingSeek.progress * 0.8f, 1.0f)
             setPadding(dp(2), dp(4), dp(2), dp(24))
-            textIsSelectable = true
+            setTextIsSelectable(true)
         }
         val scroll = ScrollView(this).apply { addView(articleView) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(button("Моя библиотека") { showLibrary() }, matchWrap())
         webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
+            this.settings.setJavaScriptEnabled(true)
+            this.settings.setDomStorageEnabled(true)
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) { extractPage() }
             }
