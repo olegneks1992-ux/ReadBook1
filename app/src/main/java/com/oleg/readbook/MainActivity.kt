@@ -141,7 +141,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         addressBar.addView(urlInput, LinearLayout.LayoutParams(0, dp(44), 1f))
         addressBar.addView(button("Перейти") { loadArticle(urlInput.text.toString().trim()) }, LinearLayout.LayoutParams(-2, dp(42)))
         addressBar.addView(button("☰") { toggleDrawer() }, LinearLayout.LayoutParams(dp(48), dp(42)))
-        frame.addView(addressBar, FrameLayout.LayoutParams(-1, dp(54), Gravity.TOP))
+        val addressParams = FrameLayout.LayoutParams(-1, dp(54), Gravity.TOP).apply { topMargin = dp(38) }
+        frame.addView(addressBar, addressParams)
 
         urlInput.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE ||
