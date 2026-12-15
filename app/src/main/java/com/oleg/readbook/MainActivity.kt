@@ -67,132 +67,181 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
+        val frame = FrameLayout(this)
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
             setBackgroundColor(Color.rgb(250, 248, 242))
         }
-        val header = TextView(this).apply {
+
+        titleView = TextView(this).apply {
             text = "ReadBook"
-            textSize = 26f
+            textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.rgb(35, 45, 55))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
         }
-        root.addView(header)
+        page.addView(titleView, LinearLayout.LayoutParams(-1, dp(42)))
+
+        articleView = TextView(this).apply {
+            text = "Открой сайт и нажми «Режим чтения», чтобы читать или слушать текст."
+            textSize = (14 + prefs.getInt("font", 8).coerceIn(0, 28)).toFloat()
+            setTextColor(Color.rgb(35, 35, 35))
+            setPadding(dp(12), dp(8), dp(12), dp(24))
+            setTextIsSelectable(true)
+        }
+        articleScroll = ScrollView(this).apply {
+            addView(articleView)
+            visibility = View.GONE
+        }
+
+        webView = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    if (!url.isNullOrBlank()) {
+                        currentUrl = url
+                        urlInput.setText(url)
+                    }
+                    return false
+                }
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (!url.isNullOrBlank()) {
+                        currentUrl = url
+                        urlInput.setText(url)
+                    }
+                    extractPage()
+                }
+            }
+        }
+        page.addView(webView, LinearLayout.LayoutParams(-1, 0, 1f))
+        page.addView(articleScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        frame.addView(page, FrameLayout.LayoutParams(-1, -1))
+
+        // Compact browser address bar at the top; it can be hidden from the drawer.
+        val addressBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setBackgroundColor(Color.rgb(245, 245, 245))
+        }
         urlInput = EditText(this).apply {
-            hint = "Вставь ссылку на статью или форум"
+            hint = "Адрес сайта"
             textSize = 14f
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setSelectAllOnFocus(true)
         }
-        root.addView(urlInput, LinearLayout.LayoutParams(-1, dp(52)))
-        val navigation = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        navigation.addView(button("Открыть") { loadArticle(urlInput.text.toString().trim()) }, LinearLayout.LayoutParams(0, dp(44), 1.3f))
-        navigation.addView(button("Назад") { if (webView.canGoBack()) webView.goBack() else statusView.text = "Нет предыдущей страницы." }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        navigation.addView(button("Вперёд") { if (webView.canGoForward()) webView.goForward() else statusView.text = "Нет следующей страницы." }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        navigation.addView(button("Обновить") { if (currentUrl.isNotBlank()) webView.reload() }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        root.addView(navigation)
-        root.addView(label("Голос озвучивания"))
-        voiceSpinner = Spinner(this)
-        root.addView(voiceSpinner, LinearLayout.LayoutParams(-1, dp(48)))
+        addressBar.addView(urlInput, LinearLayout.LayoutParams(0, dp(44), 1f))
+        addressBar.addView(button("Перейти") { loadArticle(urlInput.text.toString().trim()) }, LinearLayout.LayoutParams(-2, dp(42)))
+        addressBar.addView(button("☰") { toggleDrawer() }, LinearLayout.LayoutParams(dp(48), dp(42)))
+        frame.addView(addressBar, FrameLayout.LayoutParams(-1, dp(54), Gravity.TOP))
+
         urlInput.setOnEditorActionListener { _, actionId, event ->
-            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) { loadArticle(urlInput.text.toString().trim()); true } else false
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
+                loadArticle(urlInput.text.toString().trim()); true
+            } else false
         }
         urlInput.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) { loadArticle(urlInput.text.toString().trim()); true } else false
+            if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) {
+                loadArticle(urlInput.text.toString().trim()); true
+            } else false
         }
-        statusView = TextView(this).apply {
-            text = "Вставь ссылку или отправь её сюда из браузера."
-            textSize = 12f
-            setTextColor(Color.GRAY)
-            setPadding(0, dp(6), 0, dp(6))
+
+        // All app controls live in one slide-down drawer.
+        val drawer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(18))
+            setBackgroundColor(Color.rgb(248, 248, 244))
+            elevation = dp(12).toFloat()
+            visibility = View.GONE
         }
-        root.addView(statusView)
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actions.addView(button("▶ Читать") { speak() }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        actions.addView(button("Пауза") { pauseSpeech() }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        actions.addView(button("Дальше") { resumeSpeech() }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        actions.addView(button("Сохранить") { saveArticle() }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        root.addView(actions)
-        val settings = TextView(this).apply {
-            text = "НАСТРОЙКИ ТЕКСТА"
-            textSize = 12f
+        val drawerScroll = ScrollView(this)
+        val drawerContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        drawerScroll.addView(drawerContent)
+        drawer.addView(drawerScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        drawerContent.addView(TextView(this).apply {
+            text = "МЕНЮ READBOOK"
+            textSize = 18f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.GRAY)
-            setPadding(0, dp(12), 0, dp(2))
-        }
-        root.addView(settings)
-        val fontRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        fontRow.addView(label("Размер шрифта"), LinearLayout.LayoutParams(dp(125), -2))
+            setTextColor(Color.DKGRAY)
+        }, matchWrap())
+
+        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        nav.addView(button("← Назад") { if (webView.canGoBack()) webView.goBack() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        nav.addView(button("Вперёд →") { if (webView.canGoForward()) webView.goForward() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        nav.addView(button("Обновить") { if (currentUrl.isNotBlank()) webView.reload() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        drawerContent.addView(nav, matchWrap())
+
+        drawerContent.addView(label("Голос озвучивания"), matchWrap())
+        voiceSpinner = Spinner(this)
+        drawerContent.addView(voiceSpinner, LinearLayout.LayoutParams(-1, dp(48)))
+
+        val readActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        readActions.addView(button("▶ Читать") { showReaderText(); speak(); closeDrawer() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        readActions.addView(button("Пауза") { pauseSpeech() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        readActions.addView(button("Продолжить") { resumeSpeech() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        readActions.addView(button("Сохранить") { saveArticle() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        drawerContent.addView(readActions, matchWrap())
+
+        val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        modes.addView(button("Страница сайта") { showWebPage(); closeDrawer() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        modes.addView(button("Чистый текст") { showReaderText(); closeDrawer() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        drawerContent.addView(modes, matchWrap())
+
+        drawerContent.addView(label("Размер текста"), matchWrap())
         val fontSeek = SeekBar(this).apply { max = 28; progress = prefs.getInt("font", 8).coerceIn(0, 28) }
-        fontRow.addView(fontSeek, LinearLayout.LayoutParams(0, dp(38), 1f))
-        root.addView(fontRow)
+        drawerContent.addView(fontSeek, matchWrap())
         fontSeek.setOnSeekBarChangeListener(simpleSeek { articleView.textSize = (14 + it).toFloat() })
-        val spacingRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        spacingRow.addView(label("Между строк"), LinearLayout.LayoutParams(dp(125), -2))
+
+        drawerContent.addView(label("Расстояние между строками"), matchWrap())
         val spacingSeek = SeekBar(this).apply { max = 20; progress = prefs.getInt("spacing", 6).coerceIn(0, 20) }
-        spacingRow.addView(spacingSeek, LinearLayout.LayoutParams(0, dp(38), 1f))
-        root.addView(spacingRow)
+        drawerContent.addView(spacingSeek, matchWrap())
         spacingSeek.setOnSeekBarChangeListener(simpleSeek { articleView.setLineSpacing(it * 0.8f, 1.0f) })
-        val extra = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        extra.addView(button("Тёмная тема") { toggleTheme(root) }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        extra.addView(button("− Скорость") { speechRate = (speechRate - 0.1f).coerceAtLeast(0.5f); statusView.text = "Скорость речи: %.1fx".format(speechRate) }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        extra.addView(button("+ Скорость") { speechRate = (speechRate + 0.1f).coerceAtMost(2.0f); statusView.text = "Скорость речи: %.1fx".format(speechRate) }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        root.addView(extra)
-        val rateRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        rateRow.addView(label("Скорость речи"), LinearLayout.LayoutParams(dp(125), -2))
+
+        drawerContent.addView(label("Скорость речи"), matchWrap())
         val rateSeek = SeekBar(this).apply { max = 30; progress = prefs.getInt("speech_rate", 10).coerceIn(0, 30) }
-        rateRow.addView(rateSeek, LinearLayout.LayoutParams(0, dp(42), 1f))
-        root.addView(rateRow)
+        drawerContent.addView(rateSeek, matchWrap())
         rateSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) { speechRate = 0.5f + progress * 0.05f; prefs.edit().putInt("speech_rate", progress).apply() }
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                speechRate = 0.5f + progress * 0.05f
+                prefs.edit().putInt("speech_rate", progress).apply()
+            }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
         speechRate = 0.5f + rateSeek.progress * 0.05f
-        titleView = TextView(this).apply {
-            text = "Твоя библиотека и статьи"
-            textSize = 21f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.rgb(35, 45, 55))
-            setPadding(0, dp(14), 0, dp(6))
+
+        val misc = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        misc.addView(button("Тёмная тема") { toggleTheme(page) }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        misc.addView(button("Библиотека") { showLibrary(); closeDrawer() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        drawerContent.addView(misc, matchWrap())
+
+        statusView = TextView(this).apply {
+            text = "Готово к работе"
+            textSize = 12f
+            setTextColor(Color.GRAY)
+            setPadding(0, dp(8), 0, dp(4))
         }
-        root.addView(titleView)
-        articleView = TextView(this).apply {
-            text = "После загрузки страницы её очищенный текст появится здесь. Можно будет увеличить буквы, уменьшить расстояние между строками и включить озвучивание."
-            textSize = (14 + fontSeek.progress).toFloat()
-            setTextColor(Color.rgb(35, 35, 35))
-            setLineSpacing(spacingSeek.progress * 0.8f, 1.0f)
-            setPadding(dp(2), dp(4), dp(2), dp(24))
-            setTextIsSelectable(true)
-        }
-        articleScroll = ScrollView(this).apply { addView(articleView); visibility = View.GONE }
-        root.addView(articleScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(button("Моя библиотека") { showLibrary() }, matchWrap())
-        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        modeRow.addView(button("Страница сайта") { showWebPage() }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        modeRow.addView(button("Режим чтения") { showReaderText() }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        root.addView(modeRow)
-        webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                    if (!url.isNullOrBlank()) { currentUrl = url; urlInput.setText(url) }
-                    return false
-                }
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    if (!url.isNullOrBlank()) { currentUrl = url; urlInput.setText(url) }
-                    extractPage()
-                }
-            }
-        }
-        root.addView(webView, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
-        fontSeek.progress = prefs.getInt("font", 8).coerceIn(0, 28)
-        spacingSeek.progress = prefs.getInt("spacing", 6).coerceIn(0, 20)
+        drawerContent.addView(statusView, matchWrap())
+        drawer.addView(button("Закрыть меню") { closeDrawer() }, matchWrap())
+        frame.addView(drawer, FrameLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.78f).toInt(), Gravity.TOP))
+        drawer.bringToFront()
+        drawer.tag = "readbook_drawer"
+        addressBar.tag = "readbook_address"
+        setContentView(frame)
+    }
+
+    private fun toggleDrawer() {
+        val drawer = findViewById<View>(android.R.id.content).findViewWithTag<View>("readbook_drawer")
+        if (drawer != null) drawer.visibility = if (drawer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    private fun closeDrawer() {
+        val drawer = findViewById<View>(android.R.id.content).findViewWithTag<View>("readbook_drawer")
+        drawer?.visibility = View.GONE
     }
 
     private fun simpleSeek(change: (Int) -> Unit) = object : SeekBar.OnSeekBarChangeListener {
