@@ -12,6 +12,9 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.text.InputType
+import android.text.SpannableString
+import android.text.style.UnderlineSpan
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -39,6 +42,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speechChunks: List<String> = emptyList()
     private var speechChunkIndex = 0
     private var speechPaused = false
+    private var speechChunkStarts: MutableList<Int> = mutableListOf()
+    private var speechCurrentOffset = 0
+    private var speechStartOffset = 0
     private var voiceSpinner: Spinner? = null
     private val prefs by lazy { getSharedPreferences("readbook", MODE_PRIVATE) }
 
@@ -92,6 +98,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setTextColor(Color.rgb(35, 35, 35))
             setPadding(dp(12), dp(8), dp(12), dp(24))
             setTextIsSelectable(true)
+            setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_UP && layout != null && currentText.isNotBlank()) {
+                    val line = layout.getLineForVertical((event.y - totalPaddingTop + scrollY).toInt().coerceIn(0, layout.height))
+                    val offset = layout.getOffsetForHorizontal(line, (event.x - totalPaddingLeft).coerceIn(0f, width.toFloat()))
+                    speechStartOffset = offset.coerceIn(0, currentText.length)
+                    speechCurrentOffset = speechStartOffset
+                    statusView.text = "Место выбрано. Нажми «Читать»."
+                }
+                false
+            }
         }
         articleScroll = ScrollView(this).apply {
             addView(articleView)
@@ -350,6 +366,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (currentText.length > 100000) currentText = currentText.take(100000)
                 titleView.text = currentTitle
                 articleView.text = currentText.ifBlank { "Не удалось извлечь текст. Некоторые сайты защищают содержимое или загружают его особым способом." }
+                speechStartOffset = 0
+                speechCurrentOffset = 0
                 statusView.text = if (currentText.isNotBlank()) "Страница загружена. Символов: ${currentText.length}" else "На странице не найден текст."
             } catch (_: Exception) {
                 statusView.text = "Не получилось обработать страницу. Попробуй другую ссылку."
@@ -380,45 +398,64 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun speak() {
         if (!ttsReady) { statusView.text = "Система озвучивания ещё запускается."; return }
         if (currentText.isBlank()) { statusView.text = "Сначала загрузи статью."; return }
+        startSpeechFrom(speechStartOffset.coerceIn(0, currentText.length))
+    }
+
+    private fun startSpeechFrom(offset: Int) {
         tts.stop()
         startReadingService()
         tts.setSpeechRate(speechRate)
-        speechChunks = splitForSpeech(prepareTextForSpeech(currentText))
-        speechChunkIndex = 0
         speechPaused = false
+        speechCurrentOffset = offset.coerceIn(0, currentText.length)
+        speechStartOffset = speechCurrentOffset
+        speechChunks = splitForSpeech(currentText, speechCurrentOffset, speechChunkStarts)
+        speechChunkIndex = 0
         speakNextChunk()
     }
 
-    private fun prepareTextForSpeech(source: String): String {
-        return source
-            .replace(Regex("[«»„“”\\\"‘’]"), "")
-            .replace(Regex("\\.{2,}|…"), ", ")
-            .replace(Regex("(?m)^\\s*[—–-]\\s*"), "")
-            .replace(Regex("[ \\t]{2,}"), " ")
-            .replace(Regex(" *([,.!?]) *"), "$1 ")
-            .replace(Regex("(,\\s*){2,}"), ", ")
-            .trim()
-    }
-    private fun splitForSpeech(text: String): List<String> {
+    private fun splitForSpeech(source: String, from: Int, starts: MutableList<Int>): List<String> {
         val chunks = mutableListOf<String>()
-        var remaining = text.trim()
-        while (remaining.isNotEmpty()) {
-            if (remaining.length <= 3500) {
-                chunks.add(remaining)
-                break
+        starts.clear()
+        var position = from.coerceIn(0, source.length)
+        while (position < source.length) {
+            var end = minOf(position + 3500, source.length)
+            if (end < source.length) {
+                val space = source.lastIndexOf(' ', end)
+                if (space > position + 1000) end = space
+                val sentence = source.lastIndexOf('.', end)
+                if (sentence > position + 1000) end = sentence + 1
             }
-            var cut = remaining.lastIndexOf(' ', 3500).takeIf { it > 1000 } ?: 3500
-            val sentenceCut = remaining.lastIndexOf('.', cut)
-            if (sentenceCut > 1000) cut = sentenceCut + 1
-            chunks.add(remaining.substring(0, cut).trim())
-            remaining = remaining.substring(cut).trim()
+            starts.add(position)
+            chunks.add(source.substring(position, end))
+            position = end
+            while (position < source.length && source[position].isWhitespace()) position++
         }
         return chunks
     }
 
+    private fun highlightSpeechRange(start: Int, length: Int) {
+        if (!::articleView.isInitialized || currentText.isBlank()) return
+        val safeStart = start.coerceIn(0, currentText.length)
+        val safeEnd = (safeStart + length.coerceAtLeast(1)).coerceAtMost(currentText.length)
+        speechCurrentOffset = safeStart
+        val styled = SpannableString(currentText)
+        styled.setSpan(UnderlineSpan(), safeStart, safeEnd, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+        articleView.text = styled
+        articleView.post {
+            val textLayout = articleView.layout ?: return@post
+            val line = textLayout.getLineForOffset(safeStart)
+            val target = (textLayout.getLineTop(line) + textLayout.getLineBottom(line)) / 2 - articleScroll.height / 2
+            articleScroll.smoothScrollTo(0, target.coerceAtLeast(0))
+        }
+    }
+
     private fun speakNextChunk() {
         if (!ttsReady || speechPaused || speechChunkIndex >= speechChunks.size) {
-            if (speechChunkIndex >= speechChunks.size) { statusView.text = "Чтение завершено."; stopReadingService() }
+            if (speechChunkIndex >= speechChunks.size) {
+                statusView.text = "Чтение завершено."
+                speechCurrentOffset = currentText.length
+                stopReadingService()
+            }
             return
         }
         val id = "readbook_chunk_$speechChunkIndex"
@@ -438,18 +475,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (tts.isSpeaking) {
             speechPaused = true
             tts.stop()
+            speechStartOffset = speechCurrentOffset.coerceIn(0, currentText.length)
             stopReadingService()
-            statusView.text = "Чтение остановлено. Нажми «Дальше», чтобы продолжить."
+            statusView.text = "Пауза. Продолжение с этого места."
         }
     }
 
     private fun resumeSpeech() {
-        if (speechChunks.isNotEmpty() && speechChunkIndex < speechChunks.size) {
-            speechPaused = false
-            speakNextChunk()
-        } else {
-            speak()
-        }
+        if (speechPaused || speechCurrentOffset > 0) startSpeechFrom(speechStartOffset.coerceIn(0, currentText.length))
+        else speak()
     }
 
     private fun saveArticle() {
@@ -480,6 +514,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             currentText = item.optString("text")
             titleView.text = currentTitle
             articleView.text = currentText
+            speechStartOffset = 0
+            speechCurrentOffset = 0
             showReaderText()
             statusView.text = "Открыто из библиотеки. Доступно без интернета."
         }
@@ -514,10 +550,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             ttsReady = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
+                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                    val index = utteranceId?.substringAfterLast("_")?.toIntOrNull() ?: return
+                    val base = speechChunkStarts.getOrNull(index) ?: return
+                    runOnUiThread { if (!speechPaused) highlightSpeechRange(base + start, end - start) }
+                }
                 override fun onDone(utteranceId: String?) {
                     runOnUiThread {
                         if (utteranceId?.startsWith("readbook_chunk_") == true && !speechPaused) {
                             speechChunkIndex++
+                            speechCurrentOffset = speechChunkStarts.getOrNull(speechChunkIndex) ?: currentText.length
+                            speechStartOffset = speechCurrentOffset
                             speakNextChunk()
                         }
                     }
