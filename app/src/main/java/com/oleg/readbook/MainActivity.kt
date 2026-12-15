@@ -203,11 +203,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         val fontStyleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         fontStyleRow.addView(label("Начертание текста"), LinearLayout.LayoutParams(0, dp(42), 1f))
-        val boldButton = button(if (articleBold) "Жирный: ВКЛ" else "Жирный: ВЫКЛ") {
+        lateinit var boldButton: Button
+        boldButton = button(if (articleBold) "Жирный: ВКЛ" else "Жирный: ВЫКЛ") {
             articleBold = !articleBold
             articleView.setTypeface(null, if (articleBold) Typeface.BOLD else Typeface.NORMAL)
             prefs.edit().putBoolean("bold", articleBold).apply()
-            boldButtonTextRefresh()
+            boldButton.text = if (articleBold) "Жирный: ВКЛ" else "Жирный: ВЫКЛ"
         }
         fontStyleRow.addView(boldButton, LinearLayout.LayoutParams(-2, dp(42)))
         drawerContent.addView(fontStyleRow, matchWrap())
@@ -258,11 +259,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         drawer.tag = "readbook_drawer"
         addressBar.tag = "readbook_address"
         setContentView(frame)
-    }
-
-    private fun boldButtonTextRefresh() {
-        val drawer = findViewById<View>(android.R.id.content).findViewWithTag<View>("readbook_drawer")
-        // Button label is refreshed when the menu is rebuilt on next open.
     }
 
     private fun toggleDrawer() {
