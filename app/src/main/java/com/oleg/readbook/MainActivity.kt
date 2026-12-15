@@ -231,10 +231,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun loadAvailableVoices() {
-        val voices = tts.voices?.filter { it.locale.language == "ru" }?.sortedBy { it.name } ?: emptyList()
+        val voices = tts.voices?.filter { it.locale.language == "ru" }?.sortedWith(compareByDescending<android.speech.tts.Voice> { Regex("male|man|mascul|муж", RegexOption.IGNORE_CASE).containsMatchIn(it.name) }.thenByDescending { it.quality }.thenBy { it.name }) ?: emptyList()
         val spinner = voiceSpinner ?: return
-        val labels = mutableListOf("Голос по умолчанию")
-        labels.addAll(voices.map { it.name })
+        val labels = mutableListOf("Голос Android по умолчанию")
+        labels.addAll(voices.map { it.name + " · качество " + it.quality })
         spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
         val saved = prefs.getString("voice_name", "") ?: ""
         val idx = voices.indexOfFirst { it.name == saved }
@@ -255,12 +255,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (currentText.isBlank()) { statusView.text = "Сначала загрузи статью."; return }
         tts.stop()
         tts.setSpeechRate(speechRate)
-        speechChunks = splitForSpeech(currentText)
+        speechChunks = splitForSpeech(prepareTextForSpeech(currentText))
         speechChunkIndex = 0
         speechPaused = false
         speakNextChunk()
     }
 
+    private fun prepareTextForSpeech(source: String): String {
+        return source
+            .replace(Regex("[«»„“”\\\"‘’]"), "")
+            .replace(Regex("\\.{2,}|…"), ", ")
+            .replace(Regex("(?m)^\\s*[—–-]\\s*"), "")
+            .replace(Regex("[ \\t]{2,}"), " ")
+            .replace(Regex(" *([,.!?]) *"), "$1 ")
+            .replace(Regex("(,\\s*){2,}"), ", ")
+            .trim()
+    }
     private fun splitForSpeech(text: String): List<String> {
         val chunks = mutableListOf<String>()
         var remaining = text.trim()
