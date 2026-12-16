@@ -203,15 +203,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         drawerContent.addView(voiceSpinner, LinearLayout.LayoutParams(-1, dp(48)))
 
         drawerContent.addView(button("Установить дополнительные голоса") {
-            try {
-                startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
-            } catch (_: Exception) {
-                try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-                catch (_: Exception) { statusView.text = "Открой настройки Android → Специальные возможности → Синтез речи." }
-            }
+            try { startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }
+            catch (_: Exception) { openTtsSettings() }
         }, matchWrap())
+        drawerContent.addView(button("Выбрать движок и доступные голоса") { openTtsSettings() }, matchWrap())
         drawerContent.addView(TextView(this).apply {
-            text = "Здесь отображаются русские голоса, доступные в установленном движке Android. Дополнительные голоса устанавливаются через движок; само приложение не может добавить системные голоса без их голосовых пакетов и лицензии."
+            text = "Здесь отображаются все русские голоса выбранного движка Android. В настройках можно выбрать другой движок и установить его голосовые пакеты. Обычный MP3/ WAV-файл нельзя напрямую подключить как голос TTS: нужны совместимые модели и движок."
             textSize = 11f
             setTextColor(Color.GRAY)
         }, matchWrap())
