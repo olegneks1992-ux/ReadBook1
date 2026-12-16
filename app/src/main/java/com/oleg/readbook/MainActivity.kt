@@ -201,6 +201,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         voiceSpinner = Spinner(this)
         drawerContent.addView(voiceSpinner, LinearLayout.LayoutParams(-1, dp(48)))
 
+        drawerContent.addView(button("Установить дополнительные голоса") {
+            try {
+                startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+            } catch (_: Exception) {
+                try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+                catch (_: Exception) { statusView.text = "Открой настройки Android → Специальные возможности → Синтез речи." }
+            }
+        }, matchWrap())
+        drawerContent.addView(TextView(this).apply {
+            text = "Здесь отображаются русские голоса, доступные в установленном движке Android. Дополнительные голоса устанавливаются через движок; само приложение не может добавить системные голоса без их голосовых пакетов и лицензии."
+            textSize = 11f
+            setTextColor(Color.GRAY)
+        }, matchWrap())
+
         val readActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         readActions.addView(button("▶ Читать") { showReaderText(); speak(); closeDrawer() }, LinearLayout.LayoutParams(0, dp(44), 1f))
         readActions.addView(button("Пауза") { pauseSpeech() }, LinearLayout.LayoutParams(0, dp(44), 1f))
