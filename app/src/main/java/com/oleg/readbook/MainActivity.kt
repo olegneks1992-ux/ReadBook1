@@ -52,6 +52,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         buildUi()
+        restoreLastSession()
         handleIntent(intent)
     }
 
@@ -390,10 +391,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun loadAvailableVoices() {
-        val voices = tts.voices?.filter { it.locale.language == "ru" }?.sortedWith(compareByDescending<android.speech.tts.Voice> { Regex("male|man|mascul|муж", RegexOption.IGNORE_CASE).containsMatchIn(it.name) }.thenByDescending { it.quality }.thenBy { it.name }) ?: emptyList()
+        // Show every Russian voice exposed by the selected Android TTS engine.
+        val voices = tts.voices?.filter { it.locale.language == "ru" }
+            ?.sortedWith(compareByDescending<android.speech.tts.Voice> { it.quality }.thenBy { it.name }) ?: emptyList()
         val spinner = voiceSpinner ?: return
         val labels = mutableListOf("Голос Android по умолчанию")
-        labels.addAll(voices.map { it.name + " · качество " + it.quality })
+        labels.addAll(voices.map {
+            val installState = if (it.features?.contains("notInstalled") == true) " · не установлен" else ""
+            it.name + " · качество " + it.quality + installState
+        })
         spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
         val saved = prefs.getString("voice_name", "") ?: ""
         val idx = voices.indexOfFirst { it.name == saved }
@@ -406,7 +412,46 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 else if (voice != null && tts.setVoice(voice) == TextToSpeech.SUCCESS) { prefs.edit().putString("voice_name", voice.name).apply(); statusView.text = "Выбран голос: " + voice.name }
             }
         }
-        statusView.text = if (voices.isEmpty()) "Нет дополнительных русских голосов в движке Android. Установи их в настройках синтеза речи." else "Доступно русских голосов: " + voices.size + ". Количество зависит от Android."
+        statusView.text = if (voices.isEmpty()) "Нет русских голосов в выбранном движке Android. Открой настройки синтеза речи и установи русский пакет." else "Найдено русских голосов: " + voices.size + ". Список зависит от установленных движков и пакетов."
+    }
+
+    private fun restoreLastSession() {
+        currentUrl = prefs.getString("last_url", "") ?: ""
+        currentTitle = prefs.getString("last_title", "") ?: ""
+        currentText = prefs.getString("last_text", "") ?: ""
+        speechStartOffset = prefs.getInt("last_offset", 0).coerceIn(0, currentText.length)
+        speechCurrentOffset = speechStartOffset
+        if (currentText.isNotBlank()) {
+            titleView.text = currentTitle.ifBlank { "ReadBook" }
+            articleView.text = currentText
+            urlInput.setText(currentUrl)
+            showReaderText()
+            articleScroll.post { articleScroll.scrollTo(0, prefs.getInt("last_scroll", 0).coerceAtLeast(0)) }
+            statusView.text = "Восстановлено последнее чтение. Место: $speechStartOffset из ${currentText.length}."
+        } else if (currentUrl.isNotBlank()) {
+            urlInput.setText(currentUrl)
+        }
+    }
+
+    private fun saveLastSession() {
+        if (!::articleView.isInitialized) return
+        val scroll = if (::articleScroll.isInitialized) articleScroll.scrollY else 0
+        prefs.edit()
+            .putString("last_url", currentUrl)
+            .putString("last_title", currentTitle)
+            .putString("last_text", currentText)
+            .putInt("last_offset", speechCurrentOffset.coerceIn(0, currentText.length))
+            .putInt("last_scroll", scroll)
+            .apply()
+        if (currentUrl.isNotBlank()) prefs.edit().putInt("progress_" + currentUrl.hashCode(), speechCurrentOffset.coerceIn(0, currentText.length)).apply()
+    }
+
+    private fun openTtsSettings() {
+        try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+        catch (_: Exception) {
+            try { startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }
+            catch (_: Exception) { statusView.text = "Открой настройки Android → Специальные возможности → Синтез речи." }
+        }
     }
 
     private fun speak() {
@@ -528,8 +573,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             currentText = item.optString("text")
             titleView.text = currentTitle
             articleView.text = currentText
-            speechStartOffset = 0
-            speechCurrentOffset = 0
+            speechStartOffset = prefs.getInt("progress_" + currentUrl.hashCode(), 0).coerceIn(0, currentText.length)
+            speechCurrentOffset = speechStartOffset
+            saveLastSession()
             showReaderText()
             statusView.text = "Открыто из библиотеки. Доступно без интернета."
         }
@@ -567,7 +613,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
                     val index = utteranceId?.substringAfterLast("_")?.toIntOrNull() ?: return
                     val base = speechChunkStarts.getOrNull(index) ?: return
-                    runOnUiThread { if (!speechPaused) highlightSpeechRange(base + start, end - start) }
+                    val absoluteOffset = base + start
+                    speechCurrentOffset = absoluteOffset.coerceIn(0, currentText.length)
+                    prefs.edit().putInt("last_offset", speechCurrentOffset).apply()
+                    runOnUiThread { if (!speechPaused) highlightSpeechRange(absoluteOffset, end - start) }
                 }
                 override fun onDone(utteranceId: String?) {
                     runOnUiThread {
@@ -589,7 +638,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    override fun onPause() {
+        saveLastSession()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        saveLastSession()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        saveLastSession()
         if (::tts.isInitialized) { tts.stop(); tts.shutdown() }
         stopReadingService()
         if (::webView.isInitialized) webView.destroy()
