@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+dependencies {
+    implementation("org.mozilla.geckoview:geckoview:134.0.20250106145820")
+}
+
 android {
     namespace = "com.oleg.readbook"
     compileSdk = 35
@@ -15,7 +19,7 @@ android {
         versionName = "1.0"
     }
 
-    implementation("org.mozilla.geckoview:geckoview:134.0.20250106145820")
+
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
