@@ -96,20 +96,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 runOnUiThread { if (::address.isInitialized) address.setText(url) }
             }
         }
-        val restoredSession = savedInstanceState?.let { session.restoreState(it) } ?: false
         session.open(runtime)
         buildUi()
         restoreReaderState()
         installReaderExtension()
         val incoming = intent?.dataString
         val savedUrl = prefs.getString("last_url", null)
-        if (!restoredSession) {
-            val firstUrl = incoming?.takeIf { it.isNotBlank() } ?: savedUrl?.takeIf { it.isNotBlank() } ?: "https://www.mozilla.org"
-            address.setText(firstUrl)
-            session.loadUri(firstUrl)
-        } else {
-            address.setText(savedUrl ?: "")
-        }
+        val firstUrl = incoming?.takeIf { it.isNotBlank() } ?: savedUrl?.takeIf { it.isNotBlank() } ?: "https://www.mozilla.org"
+        address.setText(firstUrl)
+        session.loadUri(firstUrl)
     }
 
     private fun installReaderExtension() {
@@ -436,7 +431,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        try { session.saveState(outState) } catch (_: Exception) { }
         saveReaderState()
         super.onSaveInstanceState(outState)
     }
