@@ -47,6 +47,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var readingPrepared = false
     private var isPaused = false
     private var resumeOffset = 0
+    private var activeBaseOffset = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -223,6 +224,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val part = parts[index]
         val offset = resumeOffset.coerceIn(0, part.text.length)
         val remaining = part.text.substring(offset)
+        activeBaseOffset = offset
         activeStart = part.start + offset
         activeId = "read_${index}_${part.start}_$offset"
         highlight(activeStart, activeStart + remaining.length, true)
@@ -274,9 +276,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onRangeStart(id:String?, start:Int, end:Int, frame:Int) {
                 if (id == activeId && index in parts.indices) runOnUiThread {
                     val part = parts[index]
-                    val base = resumeOffset
-                    val fromOffset = (base + start).coerceIn(0, part.text.length)
-                    val toOffset = (base + end).coerceIn(fromOffset, part.text.length)
+                    val fromOffset = (activeBaseOffset + start).coerceIn(0, part.text.length)
+                    val toOffset = (activeBaseOffset + end).coerceIn(fromOffset, part.text.length)
                     resumeOffset = fromOffset
                     val from = part.start + fromOffset
                     val to = part.start + toOffset
