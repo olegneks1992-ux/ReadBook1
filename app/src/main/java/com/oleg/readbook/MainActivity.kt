@@ -72,11 +72,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .ensureBuiltIn("resource://android/assets/readbook/", "readbook@local")
             .accept(
                 { extension ->
-                    session.webExtensionController.setMessageDelegate(extension, delegate, "browser")
-                    runOnUiThread { status.text = "Firefox engine / ReadBook подключён" }
+                    if (extension != null) {
+                        session.webExtensionController.setMessageDelegate(extension, delegate, "browser")
+                        runOnUiThread { status.text = "Firefox engine / ReadBook подключён" }
+                    } else {
+                        runOnUiThread { status.text = "Не удалось подключить расширение ReadBook" }
+                    }
                 },
                 { error ->
-                    runOnUiThread { status.text = "Ошибка расширения: ${error.message}" }
+                    runOnUiThread { status.text = "Ошибка расширения: ${error?.message ?: "неизвестная ошибка"}" }
                 }
             )
     }
