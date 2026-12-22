@@ -438,6 +438,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         intent.dataString?.takeIf { it.isNotBlank() }?.let { load(it) }
     }
 
+    // Persisted last URL is used when Android recreates the Activity.
     override fun onSaveInstanceState(outState: Bundle) {
         saveReaderState()
         super.onSaveInstanceState(outState)
