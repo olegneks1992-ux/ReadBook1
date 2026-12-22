@@ -44,6 +44,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var index = 0
     private var activeStart = 0
     private var activeId = ""
+    private var readingPrepared = false
+    private var isPaused = false
+    private var resumeOffset = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -160,8 +163,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "Читать"
             setOnClickListener { if (pageText.isBlank()) status.text = "Подожди загрузки текста страницы" else startReading() }
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        controls.addView(Button(this).apply { text = "Пауза"; setOnClickListener { tts.stop(); status.text = "Пауза" } }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        controls.addView(Button(this).apply { text = "Стоп"; setOnClickListener { tts.stop(); index=0; clearHighlight(); status.text="Остановлено" } }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        controls.addView(Button(this).apply { text = "Пауза"; setOnClickListener { pauseReading() } }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        controls.addView(Button(this).apply { text = "Стоп"; setOnClickListener { tts.stop(); isPaused=false; readingPrepared=false; index=0; resumeOffset=0; clearHighlight(); status.text="Остановлено" } }, LinearLayout.LayoutParams(0, dp(48), 1f))
         controls.addView(Button(this).apply { text = "Сайт"; setOnClickListener { browser.visibility=View.VISIBLE; scroll.visibility=View.GONE } }, LinearLayout.LayoutParams(0, dp(48), 1f))
         root.addView(controls)
         status = TextView(this).apply { text="Запуск Firefox engine…"; textSize=12f; setPadding(dp(8), dp(4), dp(8), dp(8)) }
@@ -178,35 +181,53 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         browser.visibility=View.VISIBLE
         scroll.visibility=View.GONE
         pageText = ""
+        readingPrepared = false
+        isPaused = false
+        index = 0
+        resumeOffset = 0
         status.text="Загрузка страницы…"
         session.loadUri(url)
     }
 
     private fun startReading() {
-        tts.stop()
-        parts = Regex("[^.!?\\n]+[.!?]?").findAll(pageText)
-            .map { SpeechPart(it.value.trim(), it.range.first + (it.value.indexOf(it.value.trim()).coerceAtLeast(0))) }
-            .filter { it.text.isNotBlank() }.toList()
-        index = 0
+        if (!readingPrepared) {
+            tts.stop()
+            parts = Regex("[^.!?\\n]+[.!?]?").findAll(pageText)
+                .map { SpeechPart(it.value.trim(), it.range.first + (it.value.indexOf(it.value.trim()).coerceAtLeast(0))) }
+                .filter { it.text.isNotBlank() }.toList()
+            index = 0
+            resumeOffset = 0
+            readingPrepared = true
+        }
         reader.text = pageText
         browser.visibility = View.GONE
         scroll.visibility = View.VISIBLE
         status.text = "$title · фрагментов: ${parts.size}"
         if (parts.isEmpty()) return
+        isPaused = false
         speakNext()
+    }
+
+    private fun pauseReading() {
+        if (!readingPrepared || index !in parts.indices || isPaused) return
+        isPaused = true
+        tts.stop()
+        status.text = "Пауза · нажми «Читать», чтобы продолжить"
     }
 
     private fun speakNext() {
         if (!ready || index >= parts.size) {
-            if (index >= parts.size) { clearHighlight(); status.text = "Чтение завершено" }
+            if (index >= parts.size) { readingPrepared = false; isPaused = false; resumeOffset = 0; clearHighlight(); status.text = "Чтение завершено" }
             return
         }
         val part = parts[index]
-        activeStart = part.start
-        activeId = "read_${index}_${part.start}"
-        highlight(activeStart, activeStart + part.text.length, true)
+        val offset = resumeOffset.coerceIn(0, part.text.length)
+        val remaining = part.text.substring(offset)
+        activeStart = part.start + offset
+        activeId = "read_${index}_${part.start}_$offset"
+        highlight(activeStart, activeStart + remaining.length, true)
         tts.setSpeechRate(rate)
-        val result = tts.speak(part.text, TextToSpeech.QUEUE_FLUSH, null, activeId)
+        val result = tts.speak(remaining, TextToSpeech.QUEUE_FLUSH, null, activeId)
         if (result == TextToSpeech.ERROR) status.text = "Не удалось запустить чтение"
     }
 
@@ -245,25 +266,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts.language=Locale("ru","RU")
         tts.setOnUtteranceProgressListener(object: UtteranceProgressListener() {
             override fun onStart(id:String?) {
-                if (id == activeId && index in parts.indices) runOnUiThread {
+                if (id == activeId && !isPaused && index in parts.indices) runOnUiThread {
                     val part = parts[index]
-                    highlight(part.start, part.start + part.text.length, true)
+                    highlight(activeStart, part.start + part.text.length, true)
                 }
             }
             override fun onRangeStart(id:String?, start:Int, end:Int, frame:Int) {
                 if (id == activeId && index in parts.indices) runOnUiThread {
                     val part = parts[index]
-                    val from = (part.start + start).coerceIn(part.start, part.start + part.text.length)
-                    val to = (part.start + end).coerceIn(from, part.start + part.text.length)
+                    val base = resumeOffset
+                    val fromOffset = (base + start).coerceIn(0, part.text.length)
+                    val toOffset = (base + end).coerceIn(fromOffset, part.text.length)
+                    resumeOffset = fromOffset
+                    val from = part.start + fromOffset
+                    val to = part.start + toOffset
                     if (to > from) highlight(from, to, true)
                 }
             }
             override fun onDone(id:String?) {
                 runOnUiThread {
-                    if (id == activeId) {
+                    if (id == activeId && !isPaused) {
                         index++
+                        resumeOffset = 0
                         if (index < parts.size) speakNext()
-                        else { clearHighlight(); status.text="Чтение завершено" }
+                        else { readingPrepared=false; clearHighlight(); status.text="Чтение завершено" }
                     }
                 }
             }
