@@ -4,7 +4,7 @@ plugins {
 }
 
 dependencies {
-    implementation("org.mozilla.geckoview:geckoview:162.0.20261214154921")
+    implementation("org.mozilla.geckoview:geckoview:138.0.20250517143237")
 }
 
 android {
