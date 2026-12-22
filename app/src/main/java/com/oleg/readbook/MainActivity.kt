@@ -153,7 +153,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(16), dp(16), dp(16), dp(32))
             setTextIsSelectable(true)
         }
-        scroll.addView(reader, ScrollView.LayoutParams(-1, -2))
+        scroll.addView(reader, android.widget.FrameLayout.LayoutParams(-1, -2))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         controls.addView(Button(this).apply {
