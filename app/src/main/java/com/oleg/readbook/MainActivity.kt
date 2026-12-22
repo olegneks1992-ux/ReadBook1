@@ -12,6 +12,9 @@ import android.text.SpannableString
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.MotionEvent
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
@@ -48,6 +51,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var isPaused = false
     private var resumeOffset = 0
     private var activeBaseOffset = 0
+    private val prefs by lazy { getSharedPreferences("readbook_state", MODE_PRIVATE) }
+    private val handler = Handler(Looper.getMainLooper())
+    private var touchX = 0f
+    private var touchY = 0f
+    private var touchAt = 0L
+    private var retryCount = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,11 +90,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 return GeckoResult.allow()
             }
         }
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                prefs.edit().putString("last_url", url).apply()
+                runOnUiThread { if (::address.isInitialized) address.setText(url) }
+            }
+        }
+        val restoredSession = savedInstanceState?.let { session.restoreState(it) } ?: false
         session.open(runtime)
         buildUi()
+        restoreReaderState()
         installReaderExtension()
         val incoming = intent?.dataString
-        if (!incoming.isNullOrBlank()) load(incoming) else load("https://www.mozilla.org")
+        val savedUrl = prefs.getString("last_url", null)
+        if (!restoredSession) {
+            val firstUrl = incoming?.takeIf { it.isNotBlank() } ?: savedUrl?.takeIf { it.isNotBlank() } ?: "https://www.mozilla.org"
+            address.setText(firstUrl)
+            session.loadUri(firstUrl)
+        } else {
+            address.setText(savedUrl ?: "")
+        }
     }
 
     private fun installReaderExtension() {
@@ -97,8 +121,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val pageTitle = data.optString("title", "ReadBook")
                     runOnUiThread {
                         if (text.isNotBlank()) {
+                            val oldText = pageText
                             pageText = text
                             title = pageTitle
+                            if (oldText.isBlank() || oldText != text) {
+                                readingPrepared = false
+                                index = 0
+                                resumeOffset = 0
+                            }
+                            reader.text = pageText
+                            saveReaderState()
                             status.text = "Страница готова к чтению"
                         }
                     }
@@ -157,6 +189,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(16), dp(16), dp(16), dp(32))
             setTextIsSelectable(true)
         }
+        reader.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    touchX = event.x
+                    touchY = event.y
+                    touchAt = System.currentTimeMillis()
+                }
+                MotionEvent.ACTION_UP -> {
+                    val quickTap = System.currentTimeMillis() - touchAt < 400L
+                    val smallMove = kotlin.math.abs(event.x - touchX) < dp(14) && kotlin.math.abs(event.y - touchY) < dp(14)
+                    val layout = reader.layout
+                    if (quickTap && smallMove && layout != null && pageText.isNotBlank()) {
+                        val y = (event.y - reader.totalPaddingTop + reader.scrollY).toInt().coerceAtLeast(0)
+                        val line = layout.getLineForVertical(y.coerceAtMost((layout.height - 1).coerceAtLeast(0)))
+                        val offset = layout.getOffsetForHorizontal(line, (event.x - reader.totalPaddingLeft).coerceAtLeast(0f))
+                        startReadingFrom(offset.coerceIn(0, pageText.length))
+                    }
+                }
+            }
+            false
+        }
         scroll.addView(reader, android.widget.FrameLayout.LayoutParams(-1, -2))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -165,7 +218,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { if (pageText.isBlank()) status.text = "Подожди загрузки текста страницы" else startReading() }
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         controls.addView(Button(this).apply { text = "Пауза"; setOnClickListener { pauseReading() } }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        controls.addView(Button(this).apply { text = "Стоп"; setOnClickListener { tts.stop(); isPaused=false; readingPrepared=false; index=0; resumeOffset=0; clearHighlight(); status.text="Остановлено" } }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        controls.addView(Button(this).apply { text = "Стоп"; setOnClickListener { tts.stop(); stopReadingService(); isPaused=false; readingPrepared=false; index=0; resumeOffset=0; saveReaderState(); clearHighlight(); status.text="Остановлено" } }, LinearLayout.LayoutParams(0, dp(48), 1f))
         controls.addView(Button(this).apply { text = "Сайт"; setOnClickListener { browser.visibility=View.VISIBLE; scroll.visibility=View.GONE } }, LinearLayout.LayoutParams(0, dp(48), 1f))
         root.addView(controls)
         status = TextView(this).apply { text="Запуск Firefox engine…"; textSize=12f; setPadding(dp(8), dp(4), dp(8), dp(8)) }
@@ -181,24 +234,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         address.setText(url)
         browser.visibility=View.VISIBLE
         scroll.visibility=View.GONE
+        prefs.edit().putString("last_url", url).apply()
         pageText = ""
         readingPrepared = false
         isPaused = false
         index = 0
         resumeOffset = 0
+        saveReaderState()
         status.text="Загрузка страницы…"
         session.loadUri(url)
+    }
+
+    private fun prepareReading() {
+        parts = Regex("[^.!?\\n]+[.!?]?").findAll(pageText)
+            .map { SpeechPart(it.value.trim(), it.range.first + (it.value.indexOf(it.value.trim()).coerceAtLeast(0))) }
+            .filter { it.text.isNotBlank() }.toList()
+        readingPrepared = true
     }
 
     private fun startReading() {
         if (!readingPrepared) {
             tts.stop()
-            parts = Regex("[^.!?\\n]+[.!?]?").findAll(pageText)
-                .map { SpeechPart(it.value.trim(), it.range.first + (it.value.indexOf(it.value.trim()).coerceAtLeast(0))) }
-                .filter { it.text.isNotBlank() }.toList()
+            prepareReading()
             index = 0
             resumeOffset = 0
-            readingPrepared = true
         }
         reader.text = pageText
         browser.visibility = View.GONE
@@ -206,19 +265,72 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         status.text = "$title · фрагментов: ${parts.size}"
         if (parts.isEmpty()) return
         isPaused = false
+        startReadingService()
+        saveReaderState()
         speakNext()
+    }
+
+    private fun startReadingFrom(offset: Int) {
+        if (pageText.isBlank()) return
+        if (!readingPrepared) prepareReading()
+        val target = offset.coerceIn(0, pageText.length)
+        val found = parts.indexOfFirst { it.start + it.text.length > target }
+        index = if (found >= 0) found else parts.size
+        resumeOffset = if (index in parts.indices) (target - parts[index].start).coerceIn(0, parts[index].text.length) else 0
+        isPaused = false
+        startReading()
+    }
+
+    private fun startReadingService() {
+        val serviceIntent = Intent(this, ReadingService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
+        else startService(serviceIntent)
+    }
+
+    private fun stopReadingService() {
+        stopService(Intent(this, ReadingService::class.java))
+    }
+
+    private fun saveReaderState() {
+        try {
+            if (pageText.isNotBlank()) {
+                openFileOutput("last_page.txt", MODE_PRIVATE).use { it.write(pageText.toByteArray(Charsets.UTF_8)) }
+            }
+            prefs.edit()
+                .putString("last_url", prefs.getString("last_url", "") ?: "")
+                .putString("last_title", title)
+                .putInt("speech_index", index)
+                .putInt("resume_offset", resumeOffset)
+                .apply()
+        } catch (_: Exception) { }
+    }
+
+    private fun restoreReaderState() {
+        try {
+            val file = java.io.File(filesDir, "last_page.txt")
+            if (file.exists()) {
+                pageText = file.readText(Charsets.UTF_8)
+                title = prefs.getString("last_title", "ReadBook") ?: "ReadBook"
+                index = prefs.getInt("speech_index", 0).coerceAtLeast(0)
+                resumeOffset = prefs.getInt("resume_offset", 0).coerceAtLeast(0)
+                reader.text = pageText
+                status.text = "Последняя страница восстановлена"
+            }
+        } catch (_: Exception) { }
     }
 
     private fun pauseReading() {
         if (!readingPrepared || index !in parts.indices || isPaused) return
         isPaused = true
         tts.stop()
+        stopReadingService()
+        saveReaderState()
         status.text = "Пауза · нажми «Читать», чтобы продолжить"
     }
 
     private fun speakNext() {
         if (!ready || index >= parts.size) {
-            if (index >= parts.size) { readingPrepared = false; isPaused = false; resumeOffset = 0; clearHighlight(); status.text = "Чтение завершено" }
+            if (index >= parts.size) { readingPrepared = false; isPaused = false; resumeOffset = 0; saveReaderState(); stopReadingService(); clearHighlight(); status.text = "Чтение завершено" }
             return
         }
         val part = parts[index]
@@ -279,6 +391,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val fromOffset = (activeBaseOffset + start).coerceIn(0, part.text.length)
                     val toOffset = (activeBaseOffset + end).coerceIn(fromOffset, part.text.length)
                     resumeOffset = fromOffset
+                    saveReaderState()
                     val from = part.start + fromOffset
                     val to = part.start + toOffset
                     if (to > from) highlight(from, to, true)
@@ -289,19 +402,51 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (id == activeId && !isPaused) {
                         index++
                         resumeOffset = 0
+                        retryCount = 0
+                        saveReaderState()
                         if (index < parts.size) speakNext()
-                        else { readingPrepared=false; clearHighlight(); status.text="Чтение завершено" }
+                        else { readingPrepared=false; stopReadingService(); saveReaderState(); clearHighlight(); status.text="Чтение завершено" }
                     }
                 }
             }
-            override fun onError(id:String?) { if (id == activeId) runOnUiThread { status.text="Ошибка синтеза речи Android" } }
+            override fun onError(id:String?) {
+                if (id == activeId) runOnUiThread {
+                    if (!isPaused && retryCount < 2) {
+                        retryCount++
+                        status.text = "Сбой голоса — повторяю фразу…"
+                        handler.postDelayed({ if (!isPaused && readingPrepared) speakNext() }, 800L)
+                    } else {
+                        isPaused = true
+                        stopReadingService()
+                        saveReaderState()
+                        status.text = "Голос остановился. Место сохранено — нажми «Читать» для продолжения."
+                    }
+                }
+            }
         })
     }
 
     private fun dp(v:Int)= (v*resources.displayMetrics.density).toInt()
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.dataString?.takeIf { it.isNotBlank() }?.let { load(it) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        try { session.saveState(outState) } catch (_: Exception) { }
+        saveReaderState()
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
-        if (::tts.isInitialized) { tts.stop(); tts.shutdown() }
+        saveReaderState()
+        // While the foreground playback service is active, do not stop the TTS engine
+        // merely because Android temporarily destroys the browser Activity.
+        if (::tts.isInitialized && (!readingPrepared || isPaused || isFinishing)) {
+            if (isPaused || !readingPrepared) { tts.stop(); tts.shutdown() }
+        }
         if (::session.isInitialized) session.close()
         if (::runtime.isInitialized) runtime.shutdown()
         super.onDestroy()
