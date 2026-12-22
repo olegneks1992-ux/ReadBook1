@@ -4,7 +4,7 @@ plugins {
 }
 
 dependencies {
-    implementation("org.mozilla.geckoview:geckoview:134.0.20250106145820")
+    implementation("org.mozilla.geckoview:geckoview:162.0.20261214154921")
 }
 
 android {
@@ -18,8 +18,6 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
-
-
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
