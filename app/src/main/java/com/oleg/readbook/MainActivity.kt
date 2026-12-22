@@ -3,6 +3,8 @@ package com.oleg.readbook
 import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -13,6 +15,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.*
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
@@ -44,6 +47,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
         runtime = GeckoRuntime.create(this)
         session = GeckoSession()
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny> {
+                val requestedUri = request.uri
+                val scheme = Uri.parse(requestedUri).scheme?.lowercase(Locale.ROOT).orEmpty()
+
+                // Sites often open OAuth providers in a popup/new tab. This app has
+                // one browser surface, so load that destination in the current tab.
+                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW &&
+                    (scheme == "http" || scheme == "https")
+                ) {
+                    session.loadUri(requestedUri)
+                    return GeckoResult.deny()
+                }
+
+                // Hand app/deep links (for example vk:// or intent://) to Android.
+                if (scheme !in setOf("http", "https", "about", "data", "blob", "javascript")) {
+                    try {
+                        val externalIntent = if (scheme == "intent") {
+                            Intent.parseUri(requestedUri, Intent.URI_INTENT_SCHEME)
+                        } else {
+                            Intent(Intent.ACTION_VIEW, Uri.parse(requestedUri))
+                        }
+                        externalIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(externalIntent)
+                    } catch (_: Exception) {
+                        runOnUiThread {
+                            status.text = "Не удалось открыть ссылку во внешнем приложении"
+                        }
+                    }
+                    return GeckoResult.deny()
+                }
+
+                return GeckoResult.allow()
+            }
+        }
         session.open(runtime)
         buildUi()
         installReaderExtension()
