@@ -57,6 +57,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var touchY = 0f
     private var touchAt = 0L
     private var retryCount = 0
+    private var savedPageHash = 0
+    private var lastProgressSaveAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -289,15 +291,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun saveReaderState() {
         try {
-            if (pageText.isNotBlank()) {
+            if (pageText.isNotBlank() && pageText.hashCode() != savedPageHash) {
                 openFileOutput("last_page.txt", MODE_PRIVATE).use { it.write(pageText.toByteArray(Charsets.UTF_8)) }
+                savedPageHash = pageText.hashCode()
             }
-            prefs.edit()
-                .putString("last_url", prefs.getString("last_url", "") ?: "")
-                .putString("last_title", title)
-                .putInt("speech_index", index)
-                .putInt("resume_offset", resumeOffset)
-                .apply()
+            val now = System.currentTimeMillis()
+            if (now - lastProgressSaveAt >= 800L || isPaused || !readingPrepared) {
+                prefs.edit()
+                    .putString("last_url", prefs.getString("last_url", "") ?: "")
+                    .putString("last_title", title)
+                    .putInt("speech_index", index)
+                    .putInt("resume_offset", resumeOffset)
+                    .apply()
+                lastProgressSaveAt = now
+            }
         } catch (_: Exception) { }
     }
 
@@ -306,6 +313,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val file = java.io.File(filesDir, "last_page.txt")
             if (file.exists()) {
                 pageText = file.readText(Charsets.UTF_8)
+                savedPageHash = pageText.hashCode()
                 title = prefs.getString("last_title", "ReadBook") ?: "ReadBook"
                 index = prefs.getInt("speech_index", 0).coerceAtLeast(0)
                 resumeOffset = prefs.getInt("resume_offset", 0).coerceAtLeast(0)
