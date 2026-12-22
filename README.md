@@ -21,3 +21,5 @@ Conservative cosmetic ad hiding in embedded browser pages.
 Background reading uses a foreground service and partial wake lock while TTS is active.
 
 Reader settings now support bold text and tighter line spacing; settings drawer is positioned lower.
+
+APK build trigger refreshed.
