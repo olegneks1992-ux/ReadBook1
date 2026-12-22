@@ -256,8 +256,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!readingPrepared) {
             tts.stop()
             prepareReading()
-            index = 0
-            resumeOffset = 0
+            index = index.coerceIn(0, parts.size)
+            resumeOffset = resumeOffset.coerceAtLeast(0)
+            if (index in parts.indices) resumeOffset = resumeOffset.coerceAtMost(parts[index].text.length)
         }
         reader.text = pageText
         browser.visibility = View.GONE
