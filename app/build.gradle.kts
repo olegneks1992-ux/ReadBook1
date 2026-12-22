@@ -15,6 +15,8 @@ android {
         versionName = "1.0"
     }
 
+    implementation("org.mozilla.geckoview:geckoview:134.0.20250106145820")
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
