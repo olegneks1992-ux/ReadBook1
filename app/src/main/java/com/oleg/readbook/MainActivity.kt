@@ -3,10 +3,12 @@ package com.oleg.readbook
 import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.widget.*
 import org.json.JSONObject
@@ -35,6 +37,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep Android's status and navigation bars outside the app content.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(true)
+        }
         tts = TextToSpeech(this, this)
         runtime = GeckoRuntime.create(this)
         session = GeckoSession()
@@ -89,6 +95,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(250,248,242))
+            // Extra breathing room: address bar below the status area and controls
+            // above the Android gesture/three-button navigation area.
+            setOnApplyWindowInsetsListener { view, insets ->
+                val topInset: Int
+                val bottomInset: Int
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                    topInset = bars.top
+                    bottomInset = bars.bottom
+                } else {
+                    @Suppress("DEPRECATION")
+                    val top = insets.systemWindowInsetTop
+                    @Suppress("DEPRECATION")
+                    val bottom = insets.systemWindowInsetBottom
+                    topInset = top
+                    bottomInset = bottom
+                }
+                view.setPadding(0, topInset + dp(24), 0, bottomInset + dp(8))
+                insets
+            }
         }
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         address = EditText(this).apply {
@@ -112,11 +138,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         reader = TextView(this).apply {
             textSize = 18f
             setTextColor(Color.DKGRAY)
-            setPadding(dp(16),dp(16),dp(16),dp(32))
+            setPadding(dp(16), dp(16), dp(16), dp(32))
             setTextIsSelectable(true)
         }
         scroll.addView(reader)
-        root.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         controls.addView(Button(this).apply {
@@ -125,14 +151,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (pageText.isBlank()) status.text = "Подожди загрузки текста страницы"
                 else startReading()
             }
-        }, LinearLayout.LayoutParams(0,dp(48),1f))
-        controls.addView(Button(this).apply { text = "Пауза"; setOnClickListener { tts.stop(); status.text = "Пауза" } }, LinearLayout.LayoutParams(0,dp(48),1f))
-        controls.addView(Button(this).apply { text = "Стоп"; setOnClickListener { tts.stop(); index=0; status.text="Остановлено" } }, LinearLayout.LayoutParams(0,dp(48),1f))
-        controls.addView(Button(this).apply { text = "Сайт"; setOnClickListener { browser.visibility=View.VISIBLE; scroll.visibility=View.GONE } }, LinearLayout.LayoutParams(0,dp(48),1f))
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        controls.addView(Button(this).apply { text = "Пауза"; setOnClickListener { tts.stop(); status.text = "Пауза" } }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        controls.addView(Button(this).apply { text = "Стоп"; setOnClickListener { tts.stop(); index=0; status.text="Остановлено" } }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        controls.addView(Button(this).apply { text = "Сайт"; setOnClickListener { browser.visibility=View.VISIBLE; scroll.visibility=View.GONE } }, LinearLayout.LayoutParams(0, dp(48), 1f))
         root.addView(controls)
-        status = TextView(this).apply { text="Запуск Firefox engine…"; textSize=12f; setPadding(dp(8),dp(4),dp(8),dp(8)) }
+        status = TextView(this).apply { text="Запуск Firefox engine…"; textSize=12f; setPadding(dp(8), dp(4), dp(8), dp(8)) }
         root.addView(status)
         setContentView(root)
+        root.requestApplyInsets()
     }
 
     private fun load(raw: String) {
